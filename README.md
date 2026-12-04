@@ -35,19 +35,28 @@ Press <kbd>Esc</kbd> to cancel. The panel also closes on its own after 4 seconds
 
 The window snaps to the display it's mostly on. The menu bar and Dock are left alone, because Snap uses the screen's visible area.
 
-## Snap vs. Divvy
+## Snap vs. Divvy vs. built-in tiling
 
-|                        | Snap                                   | Divvy 1.5                          |
-| ---------------------- | -------------------------------------- | ---------------------------------- |
-| Apple Silicon          | ✅ Native arm64                        | ❌ Intel only, needs Rosetta 2     |
-| Maintained             | ✅                                      | ❌ No updates in years             |
-| Price                  | Free, MIT licensed                     | Paid                               |
-| Menu bar / Dock icon   | None, runs invisibly                   | Menu bar icon                      |
-| Layout config          | Plain JSON you can version and diff    | GUI preferences                    |
-| Pick a layout by       | Number keys                            | Shortcuts, or dragging on a grid   |
-| Source                 | ~500 lines of Swift, all in this repo  | Closed                             |
+Since macOS Sequoia, macOS has had window tiling built in. You can drag a window to a screen edge, use **Window → Move & Resize**, or press <kbd>Fn</kbd> <kbd>⌃</kbd> with an arrow key to snap to a half. For many people that's enough, and you should try it before installing anything.
 
-Snap is intentionally smaller than Divvy. It has no drag-to-select grid and no per-layout global shortcuts. One hotkey and ten slots cover the everyday workflow with almost nothing to configure.
+Snap is for when the built-in layouts aren't the ones you want.
+
+|                       | Snap                                  | macOS built-in                                | Divvy 1.5                        |
+| --------------------- | ------------------------------------- | --------------------------------------------- | -------------------------------- |
+| Install               | Build from source                     | ✅ Nothing to install                          | App Store, paid                  |
+| Apple Silicon         | ✅ Native arm64                        | ✅                                             | ❌ Intel only, needs Rosetta 2   |
+| Maintained            | ✅                                     | ✅                                             | ❌ No updates in years           |
+| Layouts               | Any size or position you define       | Fixed set: full, halves, quarters             | Any, chosen on a grid            |
+| Keyboard flow         | One hotkey, then a digit              | A separate chord for each layout              | Shortcut per layout, or the grid |
+| Shows a preview       | ✅ Panel with every layout             | ❌                                             | ✅ Grid panel                    |
+| Mouse                 | Not needed                            | ✅ Drag to edges                               | ✅ Drag on the grid              |
+| Menu bar / Dock icon  | None, runs invisibly                  | None                                          | Menu bar icon                    |
+| Config                | Plain JSON you can version and diff   | System Settings                               | GUI preferences                  |
+| Source                | ~500 lines of Swift, all in this repo | Closed                                        | Closed                           |
+
+**Compared with macOS,** Snap's advantage is custom layouts behind a single shortcut. macOS can't put a window at a quarter or three quarters of the screen's width, or at a centered 50% width. Each built-in layout also needs its own chord to remember. With Snap you remember one hotkey, and the panel shows you the rest. macOS wins on zero setup and mouse-driven tiling, and you can use both side by side.
+
+**Compared with Divvy,** Snap is intentionally smaller. It has no drag-to-select grid and no separate global shortcut per layout. One hotkey and ten slots cover the everyday workflow with almost nothing to configure.
 
 ## Layouts
 
