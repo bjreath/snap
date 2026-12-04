@@ -1,0 +1,532 @@
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+enum Log {
+  static let fileURL = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Logs/Snap.log")
+
+  static func write(_ message: String) {
+    let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
+    guard let data = line.data(using: .utf8) else { return }
+    if let handle = try? FileHandle(forWritingTo: fileURL) {
+      handle.seekToEndOfFile()
+      handle.write(data)
+      try? handle.close()
+    } else {
+      try? data.write(to: fileURL)
+    }
+  }
+}
+
+struct Layout {
+  let key: String
+  let x: CGFloat
+  let y: CGFloat
+  let width: CGFloat
+  let height: CGFloat
+}
+
+enum Layouts {
+  static let fileURL = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent(".config/snap/layouts.json")
+
+  static let defaults: [String: [Double]] = [
+    "0": [0, 0, 1, 1],
+    "1": [0, 0, 0.5, 1],
+    "2": [0.5, 0, 0.5, 1],
+    "3": [0, 0, 0.25, 1],
+    "4": [0.25, 0, 0.75, 1],
+  ]
+
+  static func writeDefaultsIfMissing() {
+    guard !FileManager.default.fileExists(atPath: fileURL.path) else { return }
+    try? FileManager.default.createDirectory(
+      at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let data = try? JSONSerialization.data(
+      withJSONObject: defaults, options: [.prettyPrinted, .sortedKeys])
+    try? data?.write(to: fileURL)
+  }
+
+  static func load() -> [Layout] {
+    let raw: [String: [Double]]
+    if let data = try? Data(contentsOf: fileURL),
+      let parsed = try? JSONDecoder().decode([String: [Double]].self, from: data)
+    {
+      raw = parsed
+    } else {
+      Log.write("could not read \(fileURL.path), using default layouts")
+      raw = defaults
+    }
+
+    return raw.keys.sorted().compactMap { key in
+      let values = raw[key]!
+      guard values.count == 4 else {
+        Log.write("layout \"\(key)\" needs [x, y, width, height]")
+        return nil
+      }
+      return Layout(key: key, x: values[0], y: values[1], width: values[2], height: values[3])
+    }
+  }
+}
+
+final class HotKeys {
+  private var refs: [UInt32: EventHotKeyRef] = [:]
+  private var handlers: [UInt32: () -> Void] = [:]
+  private var nextID: UInt32 = 1
+
+  init() {
+    var spec = EventTypeSpec(
+      eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    InstallEventHandler(
+      GetApplicationEventTarget(),
+      { _, event, userData in
+        var hotKeyID = EventHotKeyID()
+        GetEventParameter(
+          event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+          nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
+        let hotKeys = Unmanaged<HotKeys>.fromOpaque(userData!).takeUnretainedValue()
+        hotKeys.handlers[hotKeyID.id]?()
+        return noErr
+      }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
+  }
+
+  func register(keyCode: Int, modifiers: Int, handler: @escaping () -> Void) -> UInt32? {
+    let id = nextID
+    nextID += 1
+    var ref: EventHotKeyRef?
+    let status = RegisterEventHotKey(
+      UInt32(keyCode), UInt32(modifiers), EventHotKeyID(signature: 0x534E_4150, id: id),
+      GetApplicationEventTarget(), 0, &ref)
+    guard status == noErr, let ref else { return nil }
+    refs[id] = ref
+    handlers[id] = handler
+    return id
+  }
+
+  func unregister(_ id: UInt32) {
+    if let ref = refs.removeValue(forKey: id) { UnregisterEventHotKey(ref) }
+    handlers[id] = nil
+  }
+}
+
+enum WindowMover {
+  static func focusedWindow() -> AXUIElement? {
+    guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+    let appElement = AXUIElementCreateApplication(app.processIdentifier)
+    var windowValue: CFTypeRef?
+    guard
+      AXUIElementCopyAttributeValue(
+        appElement, kAXFocusedWindowAttribute as CFString, &windowValue) == .success,
+      let windowValue
+    else { return nil }
+    return (windowValue as! AXUIElement)
+  }
+
+  static func screen(of window: AXUIElement?) -> NSScreen? {
+    guard let window, let primary = NSScreen.screens.first else { return NSScreen.main }
+    let axFrame = frame(of: window)
+    let cocoaFrame = CGRect(
+      x: axFrame.minX, y: primary.frame.height - axFrame.maxY,
+      width: axFrame.width, height: axFrame.height)
+    return NSScreen.screens.max { a, b in
+      area(a.frame.intersection(cocoaFrame)) < area(b.frame.intersection(cocoaFrame))
+    }
+  }
+
+  static func move(_ window: AXUIElement, to layout: Layout) {
+    guard let primary = NSScreen.screens.first,
+      let screen = screen(of: window)
+    else { return }
+    let visible = screen.visibleFrame
+    let top = primary.frame.height - visible.maxY
+    let target = CGRect(
+      x: (visible.minX + visible.width * layout.x).rounded(),
+      y: (top + visible.height * layout.y).rounded(),
+      width: (visible.width * layout.width).rounded(),
+      height: (visible.height * layout.height).rounded())
+
+    // Setting size before and after position keeps windows that cross displays,
+    // or that refuse a size larger than the space left at their old position, in bounds.
+    setSize(target.size, of: window)
+    setPosition(target.origin, of: window)
+    setSize(target.size, of: window)
+  }
+
+  private static func frame(of window: AXUIElement) -> CGRect {
+    var position = CGPoint.zero
+    var size = CGSize.zero
+    var value: CFTypeRef?
+    if AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &value) == .success,
+      let value
+    {
+      AXValueGetValue(value as! AXValue, .cgPoint, &position)
+    }
+    if AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &value) == .success,
+      let value
+    {
+      AXValueGetValue(value as! AXValue, .cgSize, &size)
+    }
+    return CGRect(origin: position, size: size)
+  }
+
+  private static func area(_ rect: CGRect) -> CGFloat {
+    rect.isNull ? 0 : rect.width * rect.height
+  }
+
+  private static func setPosition(_ point: CGPoint, of window: AXUIElement) {
+    var point = point
+    if let value = AXValueCreate(.cgPoint, &point) {
+      AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
+    }
+  }
+
+  private static func setSize(_ size: CGSize, of window: AXUIElement) {
+    var size = size
+    if let value = AXValueCreate(.cgSize, &size) {
+      AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
+    }
+  }
+}
+
+enum Palette {
+  static func hex(_ value: UInt32, alpha: CGFloat = 1) -> NSColor {
+    NSColor(
+      srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+      blue: CGFloat(value & 0xFF) / 255, alpha: alpha)
+  }
+
+  static let panelTop = hex(0x2A2033, alpha: 0.82)
+  static let panelBottom = hex(0x1A1420, alpha: 0.88)
+  static let plum = hex(0x311E4C)
+  static let violet = hex(0x7B4A92)
+  static let rose = hex(0xDB809E)
+  static let glow = hex(0xF2D2D6)
+  static let mauve = hex(0xCD7A99)
+}
+
+final class LayoutTileView: NSView {
+  static let labelHeight: CGFloat = 26
+
+  private let layout: Layout
+  var isSelected = false {
+    didSet { needsDisplay = true }
+  }
+
+  init(layout: Layout, frame: NSRect) {
+    self.layout = layout
+    super.init(frame: frame)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override var isFlipped: Bool { true }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let screenRect = NSRect(
+      x: 0, y: 0, width: bounds.width, height: bounds.height - Self.labelHeight
+    ).insetBy(dx: 6, dy: 6)
+    let screenPath = NSBezierPath(roundedRect: screenRect, xRadius: 6, yRadius: 6)
+    Palette.plum.withAlphaComponent(0.55).setFill()
+    screenPath.fill()
+    Palette.mauve.withAlphaComponent(isSelected ? 0.9 : 0.3).setStroke()
+    screenPath.lineWidth = 1
+    screenPath.stroke()
+
+    let inner = screenRect.insetBy(dx: 4, dy: 4)
+    let region = NSRect(
+      x: inner.minX + inner.width * layout.x,
+      y: inner.minY + inner.height * layout.y,
+      width: inner.width * layout.width,
+      height: inner.height * layout.height
+    ).insetBy(dx: 1, dy: 1)
+    let regionPath = NSBezierPath(roundedRect: region, xRadius: 3, yRadius: 3)
+
+    NSGraphicsContext.saveGraphicsState()
+    let glow = NSShadow()
+    glow.shadowColor = Palette.rose.withAlphaComponent(isSelected ? 0.95 : 0.6)
+    glow.shadowBlurRadius = isSelected ? 12 : 7
+    glow.shadowOffset = .zero
+    glow.set()
+    Palette.rose.setFill()
+    regionPath.fill()
+    NSGraphicsContext.restoreGraphicsState()
+
+    NSGradient(
+      starting: isSelected ? Palette.glow : Palette.rose,
+      ending: Palette.violet
+    )!.draw(in: regionPath, angle: 90)
+
+    let label = NSAttributedString(
+      string: layout.key,
+      attributes: [
+        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
+        .foregroundColor: isSelected ? Palette.glow : Palette.mauve.withAlphaComponent(0.85),
+      ])
+    let labelSize = label.size()
+    label.draw(
+      at: NSPoint(
+        x: (bounds.width - labelSize.width) / 2,
+        y: screenRect.maxY + 6 + (Self.labelHeight - 6 - labelSize.height) / 2))
+  }
+}
+
+final class HUDFrameView: NSView {
+  static let cornerRadius: CGFloat = 16
+
+  override func draw(_ dirtyRect: NSRect) {
+    let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+    let path = NSBezierPath(
+      roundedRect: rect, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
+    NSGradient(starting: Palette.panelTop, ending: Palette.panelBottom)!.draw(in: path, angle: -90)
+
+    NSGradient(
+      starting: Palette.rose.withAlphaComponent(0.10), ending: .clear
+    )!.draw(
+      in: NSBezierPath(
+        roundedRect: NSRect(x: rect.minX, y: rect.midY, width: rect.width, height: rect.height / 2),
+        xRadius: Self.cornerRadius, yRadius: Self.cornerRadius),
+      angle: 90)
+
+    let borderGradient = NSGradient(colors: [
+      Palette.rose.withAlphaComponent(0.85), Palette.violet.withAlphaComponent(0.5),
+      Palette.rose.withAlphaComponent(0.85),
+    ])!
+    let strokeImage = NSImage(size: bounds.size, flipped: false) { imageRect in
+      borderGradient.draw(in: imageRect, angle: -35)
+      return true
+    }
+    NSGraphicsContext.saveGraphicsState()
+    let outline = NSBezierPath(
+      roundedRect: rect, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
+    outline.append(
+      NSBezierPath(
+        roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: Self.cornerRadius - 1,
+        yRadius: Self.cornerRadius - 1
+      ).reversed)
+    outline.setClip()
+    strokeImage.draw(in: bounds)
+    NSGraphicsContext.restoreGraphicsState()
+
+  }
+
+}
+
+final class Overlay {
+  private static let glowMargin: CGFloat = 32
+  private static let padding: CGFloat = 22
+  private static let tileWidth: CGFloat = 108
+  private static let tileSpacing: CGFloat = 8
+  private static let hintHeight: CGFloat = 14
+  private static let hintGap: CGFloat = 12
+
+  private var panel: NSPanel?
+  private var tiles: [String: LayoutTileView] = [:]
+  private var generation = 0
+
+  func show(_ layouts: [Layout], on screen: NSScreen) {
+    panel?.orderOut(nil)
+    generation += 1
+
+    let aspect = screen.frame.height / screen.frame.width
+    let tileHeight = (Self.tileWidth * aspect).rounded() + LayoutTileView.labelHeight
+    let count = CGFloat(max(layouts.count, 1))
+    let tilesWidth = count * Self.tileWidth + (count - 1) * Self.tileSpacing
+    let cardWidth = max(tilesWidth, 260) + Self.padding * 2
+    let cardHeight = Self.padding * 2 + Self.hintHeight + Self.hintGap + tileHeight
+    let cardFrame = NSRect(
+      x: Self.glowMargin, y: Self.glowMargin, width: cardWidth, height: cardHeight)
+
+    let visible = screen.visibleFrame
+    let panelSize = NSSize(
+      width: cardWidth + Self.glowMargin * 2, height: cardHeight + Self.glowMargin * 2)
+    let frame = NSRect(
+      x: (visible.midX - panelSize.width / 2).rounded(),
+      y: (visible.midY - panelSize.height / 2).rounded(),
+      width: panelSize.width, height: panelSize.height)
+
+    let panel = NSPanel(
+      contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    panel.level = .statusBar
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = false
+    panel.ignoresMouseEvents = true
+    panel.hidesOnDeactivate = false
+    panel.appearance = NSAppearance(named: .vibrantDark)
+
+    let root = NSView(frame: NSRect(origin: .zero, size: panelSize))
+    root.wantsLayer = true
+    panel.contentView = root
+
+    let glow = NSView(frame: cardFrame)
+    glow.wantsLayer = true
+    if let layer = glow.layer {
+      layer.shadowPath = CGPath(
+        roundedRect: glow.bounds, cornerWidth: HUDFrameView.cornerRadius,
+        cornerHeight: HUDFrameView.cornerRadius, transform: nil)
+      layer.shadowColor = Palette.rose.cgColor
+      layer.shadowOpacity = 0.45
+      layer.shadowRadius = 22
+      layer.shadowOffset = .zero
+    }
+    root.addSubview(glow)
+
+    let blur = NSVisualEffectView(frame: cardFrame)
+    blur.material = .hudWindow
+    blur.blendingMode = .behindWindow
+    blur.state = .active
+    blur.maskImage = Self.roundedMask(radius: HUDFrameView.cornerRadius)
+    root.addSubview(blur)
+
+    let card = HUDFrameView(frame: cardFrame)
+    root.addSubview(card)
+
+    let hint = NSTextField(labelWithAttributedString: NSAttributedString(
+      string: "SELECT LAYOUT  ·  ESC TO CANCEL",
+      attributes: [
+        .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium),
+        .foregroundColor: Palette.glow.withAlphaComponent(0.7),
+        .kern: 2.2,
+      ]))
+    hint.alignment = .center
+    hint.frame = NSRect(
+      x: Self.padding, y: cardHeight - Self.padding - Self.hintHeight,
+      width: cardWidth - Self.padding * 2, height: Self.hintHeight)
+    card.addSubview(hint)
+
+    tiles = [:]
+    var x = ((cardWidth - tilesWidth) / 2).rounded()
+    for layout in layouts {
+      let tile = LayoutTileView(
+        layout: layout,
+        frame: NSRect(x: x, y: Self.padding, width: Self.tileWidth, height: tileHeight))
+      card.addSubview(tile)
+      tiles[layout.key] = tile
+      x += Self.tileWidth + Self.tileSpacing
+    }
+
+    panel.alphaValue = 0
+    panel.orderFrontRegardless()
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.14
+      panel.animator().alphaValue = 1
+    }
+    self.panel = panel
+  }
+
+  func hide(selecting key: String? = nil) {
+    guard let panel else { return }
+    self.panel = nil
+    let shownGeneration = generation
+    if let key { tiles[key]?.isSelected = true }
+
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = key == nil ? 0.12 : 0.28
+      panel.animator().alphaValue = 0
+    } completionHandler: { [weak self] in
+      panel.orderOut(nil)
+      if self?.generation == shownGeneration { self?.tiles = [:] }
+    }
+  }
+
+  private static func roundedMask(radius: CGFloat) -> NSImage {
+    let edge = radius * 2 + 1
+    let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
+      NSColor.black.setFill()
+      NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+      return true
+    }
+    image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+    image.resizingMode = .stretch
+    return image
+  }
+}
+
+final class Snap {
+  static let keyCodes: [String: Int] = [
+    "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4,
+    "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
+  ]
+  static let modeTimeout: TimeInterval = 4
+
+  private let hotKeys = HotKeys()
+  private let overlay = Overlay()
+  private var modeHotKeyIDs: [UInt32] = []
+  private var modeTimer: Timer?
+
+  func start() {
+    Layouts.writeDefaultsIfMissing()
+
+    let trusted = AXIsProcessTrustedWithOptions(
+      [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+    Log.write("started, accessibility trusted: \(trusted)")
+
+    let registered = hotKeys.register(
+      keyCode: kVK_Space, modifiers: cmdKey | shiftKey
+    ) { [weak self] in
+      self?.enterMode()
+    }
+    if registered == nil {
+      Log.write("Cmd+Shift+Space is already taken by another app")
+    }
+  }
+
+  private func enterMode() {
+    guard modeHotKeyIDs.isEmpty else { return }
+
+    let window = WindowMover.focusedWindow()
+    let layouts = Layouts.load().filter { layout in
+      guard Self.keyCodes[layout.key] != nil else {
+        Log.write("layout key \"\(layout.key)\" must be a single digit")
+        return false
+      }
+      return true
+    }
+
+    for layout in layouts {
+      if let id = hotKeys.register(keyCode: Self.keyCodes[layout.key]!, modifiers: 0, handler: {
+        [weak self] in
+        self?.exitMode(selecting: layout.key)
+        if let window {
+          WindowMover.move(window, to: layout)
+        } else {
+          Log.write("no focused window to move")
+        }
+      }) {
+        modeHotKeyIDs.append(id)
+      }
+    }
+
+    if let id = hotKeys.register(keyCode: kVK_Escape, modifiers: 0, handler: { [weak self] in
+      self?.exitMode()
+    }) {
+      modeHotKeyIDs.append(id)
+    }
+
+    if let screen = WindowMover.screen(of: window) {
+      overlay.show(layouts, on: screen)
+    }
+
+    modeTimer = Timer.scheduledTimer(withTimeInterval: Self.modeTimeout, repeats: false) {
+      [weak self] _ in
+      self?.exitMode()
+    }
+  }
+
+  private func exitMode(selecting key: String? = nil) {
+    modeTimer?.invalidate()
+    modeTimer = nil
+    modeHotKeyIDs.forEach(hotKeys.unregister)
+    modeHotKeyIDs.removeAll()
+    overlay.hide(selecting: key)
+  }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let snap = Snap()
+snap.start()
+app.run()
