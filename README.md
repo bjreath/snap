@@ -116,9 +116,13 @@ cd snap
 - Copies the app to `~/Applications/Snap.app`
 - Registers a LaunchAgent so Snap starts at login and restarts if it crashes
 
-On first launch, macOS asks you to grant Snap **Accessibility** access, which it needs to move other apps' windows. Allow it in **System Settings → Privacy & Security → Accessibility**.
+On first launch, macOS asks you to grant Snap access to control your Mac, which it needs to move other apps' windows. Allow it in **System Settings → Privacy & Security → Device Control and Data Access**. Before macOS 27, the list is called **Accessibility**. To open it from Terminal:
 
-> **Tip:** If you have an Apple Development certificate in your keychain, `install.sh` signs with it. The Accessibility grant then survives rebuilds. With the ad-hoc signature, macOS treats each rebuild as a new app and you have to grant access again.
+```sh
+open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+```
+
+> **Tip:** If you have an Apple Development certificate in your keychain, `install.sh` signs with it. The access grant then survives rebuilds. With the ad-hoc signature, macOS treats each rebuild as a new app and you have to grant access again.
 
 To uninstall:
 
@@ -132,7 +136,7 @@ This removes the app and the LaunchAgent but keeps your layouts file.
 
 **<kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>Space</kbd> opens Siri instead.** Recent versions of macOS bind this shortcut to *Ask Siri about active window*. Turn it off in **System Settings → Keyboard → Keyboard Shortcuts → Screenshots**.
 
-**The panel appears but windows don't move.** Snap doesn't have Accessibility access. Remove Snap from the Accessibility list, add `~/Applications/Snap.app` again, and run `./install.sh`.
+**The panel appears but windows don't move.** Snap doesn't have access to control your Mac. Remove Snap from the **Device Control and Data Access** list (**Accessibility** before macOS 27), add `~/Applications/Snap.app` again, and run `./install.sh`.
 
 **Anything else.** Snap writes startup and error messages to `~/Library/Logs/Snap.log`.
 
