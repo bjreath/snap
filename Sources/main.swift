@@ -212,6 +212,8 @@ struct Theme {
   let outerGlow: NSColor
   let hint: NSColor
   let screenFill: NSColor
+  /// Tints the Liquid Glass background on macOS 26 and later.
+  var glassTint: NSColor { panelTop.withAlphaComponent(0.7) }
   /// Draws mortar lines over each layout region, so it reads as a wall of bricks.
   var bricks = false
   /// The accent for tile `index` of `count`.
@@ -224,7 +226,7 @@ struct Theme {
       name: "tokyo-night",
       panelTop: hex(0x2A2033, alpha: 0.82), panelBottom: hex(0x1A1420, alpha: 0.88),
       sheen: hex(0xDB809E, alpha: 0.10),
-      border: [hex(0xDB809E, alpha: 0.85), hex(0x7B4A92, alpha: 0.5), hex(0xDB809E, alpha: 0.85)],
+      border: [hex(0xDB809E), hex(0x9B5DB5, alpha: 0.85), hex(0xDB809E)],
       outerGlow: hex(0xDB809E), hint: hex(0xF2D2D6, alpha: 0.7),
       screenFill: hex(0x311E4C, alpha: 0.55),
       accent: { _, _ in accent })
@@ -237,7 +239,7 @@ struct Theme {
       name: "matrix",
       panelTop: hex(0x03120A, alpha: 0.93), panelBottom: hex(0x000000, alpha: 0.96),
       sheen: hex(0x00FF41, alpha: 0.06),
-      border: [hex(0x00FF41, alpha: 0.9), hex(0x00461A, alpha: 0.7), hex(0x00FF41, alpha: 0.9)],
+      border: [hex(0x00FF41), hex(0x00A82B, alpha: 0.9), hex(0x00FF41)],
       outerGlow: hex(0x00FF41), hint: hex(0x00FF41, alpha: 0.75),
       screenFill: hex(0x002A0E, alpha: 0.6),
       accent: { _, _ in accent })
@@ -253,7 +255,7 @@ struct Theme {
       name: "rainbow",
       panelTop: hex(0x0B0B10, alpha: 0.93), panelBottom: hex(0x000000, alpha: 0.96),
       sheen: hex(0xFFFFFF, alpha: 0.05),
-      border: stride(from: 0, through: 6, by: 1).map { hue(CGFloat($0) / 6, alpha: 0.9) },
+      border: stride(from: 0, through: 6, by: 1).map { hue(CGFloat($0) / 6) },
       outerGlow: hue(0.80), hint: hex(0xFFFFFF, alpha: 0.7),
       screenFill: hex(0x16161E, alpha: 0.7),
       accent: { index, count in
@@ -272,7 +274,7 @@ struct Theme {
       name: "mr-robot",
       panelTop: hex(0x0A0303, alpha: 0.94), panelBottom: hex(0x000000, alpha: 0.97),
       sheen: hex(0xE3211B, alpha: 0.05),
-      border: [hex(0xE3211B, alpha: 0.9), hex(0x4A0606, alpha: 0.7), hex(0xE3211B, alpha: 0.9)],
+      border: [hex(0xE3211B), hex(0x9A1410, alpha: 0.9), hex(0xE3211B)],
       outerGlow: hex(0xE3211B), hint: hex(0xE3211B, alpha: 0.85),
       screenFill: hex(0x1A0505, alpha: 0.65),
       bricks: true,
@@ -323,7 +325,7 @@ enum Settings {
 }
 
 final class LayoutTileView: NSView {
-  static let labelHeight: CGFloat = 26
+  static let labelHeight: CGFloat = 32
 
   private let layout: Layout
   private let theme: Theme
@@ -346,12 +348,12 @@ final class LayoutTileView: NSView {
   override func draw(_ dirtyRect: NSRect) {
     let screenRect = NSRect(
       x: 0, y: 0, width: bounds.width, height: bounds.height - Self.labelHeight
-    ).insetBy(dx: 6, dy: 6)
+    ).insetBy(dx: 7, dy: 7)
     let screenPath = NSBezierPath(roundedRect: screenRect, xRadius: 6, yRadius: 6)
     theme.screenFill.setFill()
     screenPath.fill()
     accent.line.withAlphaComponent(isSelected ? 0.9 : 0.3).setStroke()
-    screenPath.lineWidth = 1
+    screenPath.lineWidth = isSelected ? 2 : 1.5
     screenPath.stroke()
 
     let inner = screenRect.insetBy(dx: 4, dy: 4)
@@ -382,7 +384,7 @@ final class LayoutTileView: NSView {
     let label = NSAttributedString(
       string: layout.key,
       attributes: [
-        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
+        .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .semibold),
         .foregroundColor: isSelected ? accent.highlight : accent.line.withAlphaComponent(0.85),
       ])
     let labelSize = label.size()
@@ -424,18 +426,27 @@ final class LayoutTileView: NSView {
 }
 
 final class HUDFrameView: NSView {
-  static let cornerRadius: CGFloat = 16
+  static let cornerRadius: CGFloat = 20
+  static let borderWidth: CGFloat = 2.5
 
   private let theme: Theme
+  /// When the card sits on Liquid Glass, the glass is the background: draw only the border.
+  private let onGlass: Bool
 
-  init(theme: Theme, frame: NSRect) {
+  init(theme: Theme, onGlass: Bool, frame: NSRect) {
     self.theme = theme
+    self.onGlass = onGlass
     super.init(frame: frame)
   }
 
   required init?(coder: NSCoder) { nil }
 
   override func draw(_ dirtyRect: NSRect) {
+    if !onGlass { drawBackground() }
+    drawBorder()
+  }
+
+  private func drawBackground() {
     let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
     let path = NSBezierPath(
       roundedRect: rect, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
@@ -448,7 +459,9 @@ final class HUDFrameView: NSView {
         roundedRect: NSRect(x: rect.minX, y: rect.midY, width: rect.width, height: rect.height / 2),
         xRadius: Self.cornerRadius, yRadius: Self.cornerRadius),
       angle: 90)
+  }
 
+  private func drawBorder() {
     let borderGradient = NSGradient(colors: theme.border)!
     let strokeImage = NSImage(size: bounds.size, flipped: false) { imageRect in
       borderGradient.draw(in: imageRect, angle: -35)
@@ -456,11 +469,12 @@ final class HUDFrameView: NSView {
     }
     NSGraphicsContext.saveGraphicsState()
     let outline = NSBezierPath(
-      roundedRect: rect, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
+      roundedRect: bounds, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
     outline.append(
       NSBezierPath(
-        roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: Self.cornerRadius - 1,
-        yRadius: Self.cornerRadius - 1
+        roundedRect: bounds.insetBy(dx: Self.borderWidth, dy: Self.borderWidth),
+        xRadius: Self.cornerRadius - Self.borderWidth,
+        yRadius: Self.cornerRadius - Self.borderWidth
       ).reversed)
     outline.setClip()
     strokeImage.draw(in: bounds)
@@ -471,12 +485,12 @@ final class HUDFrameView: NSView {
 }
 
 final class Overlay {
-  private static let glowMargin: CGFloat = 32
-  private static let padding: CGFloat = 22
-  private static let tileWidth: CGFloat = 108
-  private static let tileSpacing: CGFloat = 8
-  private static let hintHeight: CGFloat = 14
-  private static let hintGap: CGFloat = 12
+  private static let glowMargin: CGFloat = 44
+  private static let padding: CGFloat = 28
+  private static let tileWidth: CGFloat = 136
+  private static let tileSpacing: CGFloat = 12
+  private static let hintHeight: CGFloat = 16
+  private static let hintGap: CGFloat = 16
 
   private var panel: NSPanel?
   private var tiles: [String: LayoutTileView] = [:]
@@ -490,7 +504,7 @@ final class Overlay {
     let tileHeight = (Self.tileWidth * aspect).rounded() + LayoutTileView.labelHeight
     let count = CGFloat(max(layouts.count, 1))
     let tilesWidth = count * Self.tileWidth + (count - 1) * Self.tileSpacing
-    let cardWidth = max(tilesWidth, 260) + Self.padding * 2
+    let cardWidth = max(tilesWidth, 320) + Self.padding * 2
     let cardHeight = Self.padding * 2 + Self.hintHeight + Self.hintGap + tileHeight
     let cardFrame = NSRect(
       x: Self.glowMargin, y: Self.glowMargin, width: cardWidth, height: cardHeight)
@@ -526,26 +540,38 @@ final class Overlay {
         roundedRect: glow.bounds, cornerWidth: HUDFrameView.cornerRadius,
         cornerHeight: HUDFrameView.cornerRadius, transform: nil)
       layer.shadowColor = theme.outerGlow.cgColor
-      layer.shadowOpacity = 0.45
-      layer.shadowRadius = 22
+      layer.shadowOpacity = 0.6
+      layer.shadowRadius = 28
       layer.shadowOffset = .zero
     }
     root.addSubview(glow)
 
-    let blur = NSVisualEffectView(frame: cardFrame)
-    blur.material = .hudWindow
-    blur.blendingMode = .behindWindow
-    blur.state = .active
-    blur.maskImage = Self.roundedMask(radius: HUDFrameView.cornerRadius)
-    root.addSubview(blur)
+    let onGlass: Bool
+    if #available(macOS 26, *) {
+      let glass = NSGlassEffectView(frame: cardFrame)
+      glass.style = .regular
+      glass.cornerRadius = HUDFrameView.cornerRadius
+      glass.tintColor = theme.glassTint
+      glass.appearance = NSAppearance(named: .darkAqua)
+      root.addSubview(glass)
+      onGlass = true
+    } else {
+      let blur = NSVisualEffectView(frame: cardFrame)
+      blur.material = .hudWindow
+      blur.blendingMode = .behindWindow
+      blur.state = .active
+      blur.maskImage = Self.roundedMask(radius: HUDFrameView.cornerRadius)
+      root.addSubview(blur)
+      onGlass = false
+    }
 
-    let card = HUDFrameView(theme: theme, frame: cardFrame)
+    let card = HUDFrameView(theme: theme, onGlass: onGlass, frame: cardFrame)
     root.addSubview(card)
 
     let hint = NSTextField(labelWithAttributedString: NSAttributedString(
       string: "SELECT LAYOUT  ·  ESC TO CANCEL",
       attributes: [
-        .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium),
+        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .medium),
         .foregroundColor: theme.hint,
         .kern: 2.2,
       ]))
