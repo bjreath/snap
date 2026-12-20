@@ -94,6 +94,36 @@ Some more to add:
 
 These are the top half, bottom half, a centered window, the left third and the right two thirds.
 
+## Themes
+
+Pick the panel's look in `~/.config/snap/settings.json`. Snap creates the file on first run and re-reads it every time you press the hotkey, like the layouts file:
+
+```json
+{
+  "theme": "tokyo-night"
+}
+```
+
+| Theme         | Look                                                                     |
+| ------------- | ------------------------------------------------------------------------ |
+| `tokyo-night` | Plum and rose glow. The default.                                         |
+| `matrix`      | Black with bright phosphor green.                                        |
+| `rainbow`     | Black, with each layout in its own color from red to violet and a rainbow border. |
+| `mr-robot`    | Black, with each layout drawn as a wall of red bricks.                   |
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/theme-tokyo-night.png" alt="Tokyo Night theme"><br><code>tokyo-night</code></td>
+    <td align="center"><img src="docs/theme-matrix.png" alt="Matrix theme"><br><code>matrix</code></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/theme-rainbow.png" alt="Rainbow theme"><br><code>rainbow</code></td>
+    <td align="center"><img src="docs/theme-mr-robot.png" alt="Mr Robot theme"><br><code>mr-robot</code></td>
+  </tr>
+</table>
+
+An unknown name falls back to `tokyo-night` and is noted in `~/Library/Logs/Snap.log`.
+
 ## Install
 
 Requirements:
@@ -130,7 +160,7 @@ To uninstall:
 ./uninstall.sh
 ```
 
-This removes the app and the LaunchAgent but keeps your layouts file.
+This removes the app and the LaunchAgent but keeps your layouts and settings files.
 
 ## Troubleshooting
 

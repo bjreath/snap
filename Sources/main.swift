@@ -189,32 +189,153 @@ enum WindowMover {
   }
 }
 
-enum Palette {
-  static func hex(_ value: UInt32, alpha: CGFloat = 1) -> NSColor {
-    NSColor(
-      srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
-      blue: CGFloat(value & 0xFF) / 255, alpha: alpha)
+func hex(_ value: UInt32, alpha: CGFloat = 1) -> NSColor {
+  NSColor(
+    srgbRed: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+    blue: CGFloat(value & 0xFF) / 255, alpha: alpha)
+}
+
+/// The colors of one tile: its layout region, outline and label.
+struct Accent {
+  let fill: NSColor
+  let deep: NSColor
+  let highlight: NSColor
+  let line: NSColor
+}
+
+struct Theme {
+  let name: String
+  let panelTop: NSColor
+  let panelBottom: NSColor
+  let sheen: NSColor
+  let border: [NSColor]
+  let outerGlow: NSColor
+  let hint: NSColor
+  let screenFill: NSColor
+  /// Draws mortar lines over each layout region, so it reads as a wall of bricks.
+  var bricks = false
+  /// The accent for tile `index` of `count`.
+  let accent: (_ index: Int, _ count: Int) -> Accent
+
+  static let tokyoNight: Theme = {
+    let accent = Accent(
+      fill: hex(0xDB809E), deep: hex(0x7B4A92), highlight: hex(0xF2D2D6), line: hex(0xCD7A99))
+    return Theme(
+      name: "tokyo-night",
+      panelTop: hex(0x2A2033, alpha: 0.82), panelBottom: hex(0x1A1420, alpha: 0.88),
+      sheen: hex(0xDB809E, alpha: 0.10),
+      border: [hex(0xDB809E, alpha: 0.85), hex(0x7B4A92, alpha: 0.5), hex(0xDB809E, alpha: 0.85)],
+      outerGlow: hex(0xDB809E), hint: hex(0xF2D2D6, alpha: 0.7),
+      screenFill: hex(0x311E4C, alpha: 0.55),
+      accent: { _, _ in accent })
+  }()
+
+  static let matrix: Theme = {
+    let accent = Accent(
+      fill: hex(0x00FF41), deep: hex(0x005F16), highlight: hex(0xD2FFDC), line: hex(0x00FF41))
+    return Theme(
+      name: "matrix",
+      panelTop: hex(0x03120A, alpha: 0.93), panelBottom: hex(0x000000, alpha: 0.96),
+      sheen: hex(0x00FF41, alpha: 0.06),
+      border: [hex(0x00FF41, alpha: 0.9), hex(0x00461A, alpha: 0.7), hex(0x00FF41, alpha: 0.9)],
+      outerGlow: hex(0x00FF41), hint: hex(0x00FF41, alpha: 0.75),
+      screenFill: hex(0x002A0E, alpha: 0.6),
+      accent: { _, _ in accent })
+  }()
+
+  static let rainbow: Theme = {
+    func hue(_ h: CGFloat, alpha: CGFloat = 1) -> NSColor {
+      NSColor(hue: h, saturation: 0.72, brightness: 1, alpha: alpha)
+    }
+    let black = NSColor.black
+    let white = NSColor.white
+    return Theme(
+      name: "rainbow",
+      panelTop: hex(0x0B0B10, alpha: 0.93), panelBottom: hex(0x000000, alpha: 0.96),
+      sheen: hex(0xFFFFFF, alpha: 0.05),
+      border: stride(from: 0, through: 6, by: 1).map { hue(CGFloat($0) / 6, alpha: 0.9) },
+      outerGlow: hue(0.80), hint: hex(0xFFFFFF, alpha: 0.7),
+      screenFill: hex(0x16161E, alpha: 0.7),
+      accent: { index, count in
+        // Red through violet across the row, whatever the number of tiles.
+        let color = hue(count > 1 ? 0.80 * CGFloat(index) / CGFloat(count - 1) : 0)
+        return Accent(
+          fill: color, deep: color.blended(withFraction: 0.55, of: black)!,
+          highlight: color.blended(withFraction: 0.65, of: white)!, line: color)
+      })
+  }()
+
+  static let mrRobot: Theme = {
+    let accent = Accent(
+      fill: hex(0xE3211B), deep: hex(0x6E0B0B), highlight: hex(0xFF8F86), line: hex(0xE3211B))
+    return Theme(
+      name: "mr-robot",
+      panelTop: hex(0x0A0303, alpha: 0.94), panelBottom: hex(0x000000, alpha: 0.97),
+      sheen: hex(0xE3211B, alpha: 0.05),
+      border: [hex(0xE3211B, alpha: 0.9), hex(0x4A0606, alpha: 0.7), hex(0xE3211B, alpha: 0.9)],
+      outerGlow: hex(0xE3211B), hint: hex(0xE3211B, alpha: 0.85),
+      screenFill: hex(0x1A0505, alpha: 0.65),
+      bricks: true,
+      accent: { _, _ in accent })
+  }()
+
+  static let all = [tokyoNight, matrix, rainbow, mrRobot]
+  static let fallback = tokyoNight
+
+  static func named(_ name: String) -> Theme? {
+    let normalized = name.lowercased()
+      .replacingOccurrences(of: " ", with: "-")
+      .replacingOccurrences(of: "_", with: "-")
+    return all.first { $0.name == normalized }
+  }
+}
+
+enum Settings {
+  static let fileURL = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent(".config/snap/settings.json")
+
+  static let defaults: [String: String] = ["theme": Theme.fallback.name]
+
+  static func writeDefaultsIfMissing() {
+    guard !FileManager.default.fileExists(atPath: fileURL.path) else { return }
+    try? FileManager.default.createDirectory(
+      at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let data = try? JSONSerialization.data(
+      withJSONObject: defaults, options: [.prettyPrinted, .sortedKeys])
+    try? data?.write(to: fileURL)
   }
 
-  static let panelTop = hex(0x2A2033, alpha: 0.82)
-  static let panelBottom = hex(0x1A1420, alpha: 0.88)
-  static let plum = hex(0x311E4C)
-  static let violet = hex(0x7B4A92)
-  static let rose = hex(0xDB809E)
-  static let glow = hex(0xF2D2D6)
-  static let mauve = hex(0xCD7A99)
+  static func theme() -> Theme {
+    guard let data = try? Data(contentsOf: fileURL),
+      let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else {
+      Log.write("could not read \(fileURL.path), using the \(Theme.fallback.name) theme")
+      return Theme.fallback
+    }
+    guard let name = settings["theme"] as? String else { return Theme.fallback }
+    guard let theme = Theme.named(name) else {
+      let names = Theme.all.map(\.name).joined(separator: ", ")
+      Log.write("unknown theme \"\(name)\", expected one of: \(names)")
+      return Theme.fallback
+    }
+    return theme
+  }
 }
 
 final class LayoutTileView: NSView {
   static let labelHeight: CGFloat = 26
 
   private let layout: Layout
+  private let theme: Theme
+  private let accent: Accent
   var isSelected = false {
     didSet { needsDisplay = true }
   }
 
-  init(layout: Layout, frame: NSRect) {
+  init(layout: Layout, theme: Theme, accent: Accent, frame: NSRect) {
     self.layout = layout
+    self.theme = theme
+    self.accent = accent
     super.init(frame: frame)
   }
 
@@ -227,9 +348,9 @@ final class LayoutTileView: NSView {
       x: 0, y: 0, width: bounds.width, height: bounds.height - Self.labelHeight
     ).insetBy(dx: 6, dy: 6)
     let screenPath = NSBezierPath(roundedRect: screenRect, xRadius: 6, yRadius: 6)
-    Palette.plum.withAlphaComponent(0.55).setFill()
+    theme.screenFill.setFill()
     screenPath.fill()
-    Palette.mauve.withAlphaComponent(isSelected ? 0.9 : 0.3).setStroke()
+    accent.line.withAlphaComponent(isSelected ? 0.9 : 0.3).setStroke()
     screenPath.lineWidth = 1
     screenPath.stroke()
 
@@ -244,24 +365,25 @@ final class LayoutTileView: NSView {
 
     NSGraphicsContext.saveGraphicsState()
     let glow = NSShadow()
-    glow.shadowColor = Palette.rose.withAlphaComponent(isSelected ? 0.95 : 0.6)
+    glow.shadowColor = accent.fill.withAlphaComponent(isSelected ? 0.95 : 0.6)
     glow.shadowBlurRadius = isSelected ? 12 : 7
     glow.shadowOffset = .zero
     glow.set()
-    Palette.rose.setFill()
+    accent.fill.setFill()
     regionPath.fill()
     NSGraphicsContext.restoreGraphicsState()
 
     NSGradient(
-      starting: isSelected ? Palette.glow : Palette.rose,
-      ending: Palette.violet
+      starting: isSelected ? accent.highlight : accent.fill,
+      ending: accent.deep
     )!.draw(in: regionPath, angle: 90)
+    if theme.bricks { drawBricks(in: region, clippedTo: regionPath) }
 
     let label = NSAttributedString(
       string: layout.key,
       attributes: [
         .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
-        .foregroundColor: isSelected ? Palette.glow : Palette.mauve.withAlphaComponent(0.85),
+        .foregroundColor: isSelected ? accent.highlight : accent.line.withAlphaComponent(0.85),
       ])
     let labelSize = label.size()
     label.draw(
@@ -269,29 +391,65 @@ final class LayoutTileView: NSView {
         x: (bounds.width - labelSize.width) / 2,
         y: screenRect.maxY + 6 + (Self.labelHeight - 6 - labelSize.height) / 2))
   }
+
+  private func drawBricks(in rect: NSRect, clippedTo clip: NSBezierPath) {
+    let rowHeight: CGFloat = 6
+    let brickWidth: CGFloat = 13
+    let mortar = NSBezierPath()
+    var row = 0
+    var y = rect.minY + rowHeight
+    while y < rect.maxY {
+      mortar.move(to: NSPoint(x: rect.minX, y: y))
+      mortar.line(to: NSPoint(x: rect.maxX, y: y))
+      y += rowHeight
+    }
+    y = rect.minY
+    while y < rect.maxY {
+      var x = rect.minX + (row.isMultiple(of: 2) ? brickWidth : brickWidth / 2)
+      while x < rect.maxX {
+        mortar.move(to: NSPoint(x: x, y: y))
+        mortar.line(to: NSPoint(x: x, y: min(y + rowHeight, rect.maxY)))
+        x += brickWidth
+      }
+      y += rowHeight
+      row += 1
+    }
+    NSGraphicsContext.saveGraphicsState()
+    clip.setClip()
+    NSColor.black.withAlphaComponent(0.6).setStroke()
+    mortar.lineWidth = 1
+    mortar.stroke()
+    NSGraphicsContext.restoreGraphicsState()
+  }
 }
 
 final class HUDFrameView: NSView {
   static let cornerRadius: CGFloat = 16
 
+  private let theme: Theme
+
+  init(theme: Theme, frame: NSRect) {
+    self.theme = theme
+    super.init(frame: frame)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
   override func draw(_ dirtyRect: NSRect) {
     let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
     let path = NSBezierPath(
       roundedRect: rect, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
-    NSGradient(starting: Palette.panelTop, ending: Palette.panelBottom)!.draw(in: path, angle: -90)
+    NSGradient(starting: theme.panelTop, ending: theme.panelBottom)!.draw(in: path, angle: -90)
 
     NSGradient(
-      starting: Palette.rose.withAlphaComponent(0.10), ending: .clear
+      starting: theme.sheen, ending: .clear
     )!.draw(
       in: NSBezierPath(
         roundedRect: NSRect(x: rect.minX, y: rect.midY, width: rect.width, height: rect.height / 2),
         xRadius: Self.cornerRadius, yRadius: Self.cornerRadius),
       angle: 90)
 
-    let borderGradient = NSGradient(colors: [
-      Palette.rose.withAlphaComponent(0.85), Palette.violet.withAlphaComponent(0.5),
-      Palette.rose.withAlphaComponent(0.85),
-    ])!
+    let borderGradient = NSGradient(colors: theme.border)!
     let strokeImage = NSImage(size: bounds.size, flipped: false) { imageRect in
       borderGradient.draw(in: imageRect, angle: -35)
       return true
@@ -324,7 +482,7 @@ final class Overlay {
   private var tiles: [String: LayoutTileView] = [:]
   private var generation = 0
 
-  func show(_ layouts: [Layout], on screen: NSScreen) {
+  func show(_ layouts: [Layout], theme: Theme, on screen: NSScreen) {
     panel?.orderOut(nil)
     generation += 1
 
@@ -367,7 +525,7 @@ final class Overlay {
       layer.shadowPath = CGPath(
         roundedRect: glow.bounds, cornerWidth: HUDFrameView.cornerRadius,
         cornerHeight: HUDFrameView.cornerRadius, transform: nil)
-      layer.shadowColor = Palette.rose.cgColor
+      layer.shadowColor = theme.outerGlow.cgColor
       layer.shadowOpacity = 0.45
       layer.shadowRadius = 22
       layer.shadowOffset = .zero
@@ -381,14 +539,14 @@ final class Overlay {
     blur.maskImage = Self.roundedMask(radius: HUDFrameView.cornerRadius)
     root.addSubview(blur)
 
-    let card = HUDFrameView(frame: cardFrame)
+    let card = HUDFrameView(theme: theme, frame: cardFrame)
     root.addSubview(card)
 
     let hint = NSTextField(labelWithAttributedString: NSAttributedString(
       string: "SELECT LAYOUT  ·  ESC TO CANCEL",
       attributes: [
         .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .medium),
-        .foregroundColor: Palette.glow.withAlphaComponent(0.7),
+        .foregroundColor: theme.hint,
         .kern: 2.2,
       ]))
     hint.alignment = .center
@@ -399,9 +557,9 @@ final class Overlay {
 
     tiles = [:]
     var x = ((cardWidth - tilesWidth) / 2).rounded()
-    for layout in layouts {
+    for (index, layout) in layouts.enumerated() {
       let tile = LayoutTileView(
-        layout: layout,
+        layout: layout, theme: theme, accent: theme.accent(index, layouts.count),
         frame: NSRect(x: x, y: Self.padding, width: Self.tileWidth, height: tileHeight))
       card.addSubview(tile)
       tiles[layout.key] = tile
@@ -459,6 +617,7 @@ final class Snap {
 
   func start() {
     Layouts.writeDefaultsIfMissing()
+    Settings.writeDefaultsIfMissing()
 
     let trusted = AXIsProcessTrustedWithOptions(
       [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
@@ -507,7 +666,7 @@ final class Snap {
     }
 
     if let screen = WindowMover.screen(of: window) {
-      overlay.show(layouts, on: screen)
+      overlay.show(layouts, theme: Settings.theme(), on: screen)
     }
 
     modeTimer = Timer.scheduledTimer(withTimeInterval: Self.modeTimeout, repeats: false) {
