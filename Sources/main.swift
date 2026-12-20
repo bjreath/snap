@@ -325,7 +325,7 @@ enum Settings {
 }
 
 final class LayoutTileView: NSView {
-  static let labelHeight: CGFloat = 32
+  static let labelHeight: CGFloat = 48
 
   private let layout: Layout
   private let theme: Theme
@@ -348,27 +348,27 @@ final class LayoutTileView: NSView {
   override func draw(_ dirtyRect: NSRect) {
     let screenRect = NSRect(
       x: 0, y: 0, width: bounds.width, height: bounds.height - Self.labelHeight
-    ).insetBy(dx: 7, dy: 7)
-    let screenPath = NSBezierPath(roundedRect: screenRect, xRadius: 6, yRadius: 6)
+    ).insetBy(dx: 10, dy: 10)
+    let screenPath = NSBezierPath(roundedRect: screenRect, xRadius: 9, yRadius: 9)
     theme.screenFill.setFill()
     screenPath.fill()
     accent.line.withAlphaComponent(isSelected ? 0.9 : 0.3).setStroke()
-    screenPath.lineWidth = isSelected ? 2 : 1.5
+    screenPath.lineWidth = isSelected ? 3 : 2
     screenPath.stroke()
 
-    let inner = screenRect.insetBy(dx: 4, dy: 4)
+    let inner = screenRect.insetBy(dx: 6, dy: 6)
     let region = NSRect(
       x: inner.minX + inner.width * layout.x,
       y: inner.minY + inner.height * layout.y,
       width: inner.width * layout.width,
       height: inner.height * layout.height
-    ).insetBy(dx: 1, dy: 1)
-    let regionPath = NSBezierPath(roundedRect: region, xRadius: 3, yRadius: 3)
+    ).insetBy(dx: 1.5, dy: 1.5)
+    let regionPath = NSBezierPath(roundedRect: region, xRadius: 5, yRadius: 5)
 
     NSGraphicsContext.saveGraphicsState()
     let glow = NSShadow()
     glow.shadowColor = accent.fill.withAlphaComponent(isSelected ? 0.95 : 0.6)
-    glow.shadowBlurRadius = isSelected ? 12 : 7
+    glow.shadowBlurRadius = isSelected ? 18 : 10
     glow.shadowOffset = .zero
     glow.set()
     accent.fill.setFill()
@@ -384,19 +384,19 @@ final class LayoutTileView: NSView {
     let label = NSAttributedString(
       string: layout.key,
       attributes: [
-        .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .semibold),
+        .font: NSFont.monospacedSystemFont(ofSize: 22, weight: .semibold),
         .foregroundColor: isSelected ? accent.highlight : accent.line.withAlphaComponent(0.85),
       ])
     let labelSize = label.size()
     label.draw(
       at: NSPoint(
         x: (bounds.width - labelSize.width) / 2,
-        y: screenRect.maxY + 6 + (Self.labelHeight - 6 - labelSize.height) / 2))
+        y: screenRect.maxY + 10 + (Self.labelHeight - 10 - labelSize.height) / 2))
   }
 
   private func drawBricks(in rect: NSRect, clippedTo clip: NSBezierPath) {
-    let rowHeight: CGFloat = 6
-    let brickWidth: CGFloat = 13
+    let rowHeight: CGFloat = 9
+    let brickWidth: CGFloat = 19
     let mortar = NSBezierPath()
     var row = 0
     var y = rect.minY + rowHeight
@@ -419,15 +419,15 @@ final class LayoutTileView: NSView {
     NSGraphicsContext.saveGraphicsState()
     clip.setClip()
     NSColor.black.withAlphaComponent(0.6).setStroke()
-    mortar.lineWidth = 1
+    mortar.lineWidth = 1.5
     mortar.stroke()
     NSGraphicsContext.restoreGraphicsState()
   }
 }
 
 final class HUDFrameView: NSView {
-  static let cornerRadius: CGFloat = 20
-  static let borderWidth: CGFloat = 2.5
+  static let cornerRadius: CGFloat = 30
+  static let borderWidth: CGFloat = 3.5
 
   private let theme: Theme
   /// When the card sits on Liquid Glass, the glass is the background: draw only the border.
@@ -485,12 +485,12 @@ final class HUDFrameView: NSView {
 }
 
 final class Overlay {
-  private static let glowMargin: CGFloat = 44
-  private static let padding: CGFloat = 28
-  private static let tileWidth: CGFloat = 136
-  private static let tileSpacing: CGFloat = 12
-  private static let hintHeight: CGFloat = 16
-  private static let hintGap: CGFloat = 16
+  private static let glowMargin: CGFloat = 64
+  private static let padding: CGFloat = 42
+  private static let maxTileWidth: CGFloat = 204
+  private static let tileSpacing: CGFloat = 18
+  private static let hintHeight: CGFloat = 24
+  private static let hintGap: CGFloat = 24
 
   private var panel: NSPanel?
   private var tiles: [String: LayoutTileView] = [:]
@@ -500,16 +500,20 @@ final class Overlay {
     panel?.orderOut(nil)
     generation += 1
 
+    let visible = screen.visibleFrame
     let aspect = screen.frame.height / screen.frame.width
-    let tileHeight = (Self.tileWidth * aspect).rounded() + LayoutTileView.labelHeight
     let count = CGFloat(max(layouts.count, 1))
-    let tilesWidth = count * Self.tileWidth + (count - 1) * Self.tileSpacing
-    let cardWidth = max(tilesWidth, 320) + Self.padding * 2
+    // Shrink the tiles when a full row of them would not fit on the screen.
+    let roomForTiles =
+      visible.width * 0.94 - (Self.glowMargin + Self.padding) * 2 - (count - 1) * Self.tileSpacing
+    let tileWidth = min(Self.maxTileWidth, (roomForTiles / count).rounded(.down))
+    let tileHeight = (tileWidth * aspect).rounded() + LayoutTileView.labelHeight
+    let tilesWidth = count * tileWidth + (count - 1) * Self.tileSpacing
+    let cardWidth = max(tilesWidth, 480) + Self.padding * 2
     let cardHeight = Self.padding * 2 + Self.hintHeight + Self.hintGap + tileHeight
     let cardFrame = NSRect(
       x: Self.glowMargin, y: Self.glowMargin, width: cardWidth, height: cardHeight)
 
-    let visible = screen.visibleFrame
     let panelSize = NSSize(
       width: cardWidth + Self.glowMargin * 2, height: cardHeight + Self.glowMargin * 2)
     let frame = NSRect(
@@ -541,7 +545,7 @@ final class Overlay {
         cornerHeight: HUDFrameView.cornerRadius, transform: nil)
       layer.shadowColor = theme.outerGlow.cgColor
       layer.shadowOpacity = 0.6
-      layer.shadowRadius = 28
+      layer.shadowRadius = 40
       layer.shadowOffset = .zero
     }
     root.addSubview(glow)
@@ -571,9 +575,9 @@ final class Overlay {
     let hint = NSTextField(labelWithAttributedString: NSAttributedString(
       string: "SELECT LAYOUT  ·  ESC TO CANCEL",
       attributes: [
-        .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .medium),
+        .font: NSFont.monospacedSystemFont(ofSize: 18, weight: .medium),
         .foregroundColor: theme.hint,
-        .kern: 2.2,
+        .kern: 3.3,
       ]))
     hint.alignment = .center
     hint.frame = NSRect(
@@ -586,10 +590,10 @@ final class Overlay {
     for (index, layout) in layouts.enumerated() {
       let tile = LayoutTileView(
         layout: layout, theme: theme, accent: theme.accent(index, layouts.count),
-        frame: NSRect(x: x, y: Self.padding, width: Self.tileWidth, height: tileHeight))
+        frame: NSRect(x: x, y: Self.padding, width: tileWidth, height: tileHeight))
       card.addSubview(tile)
       tiles[layout.key] = tile
-      x += Self.tileWidth + Self.tileSpacing
+      x += tileWidth + Self.tileSpacing
     }
 
     panel.alphaValue = 0
