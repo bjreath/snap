@@ -212,8 +212,13 @@ struct Theme {
   let outerGlow: NSColor
   let hint: NSColor
   let screenFill: NSColor
+  /// Follows the system: light or dark appearance, untinted glass, SF Pro text and a hairline
+  /// border, instead of a dark, glowing, monospaced panel.
+  var native = false
+  var borderWidth: CGFloat = 3.5
+  var glowOpacity: Float = 0.6
   /// Tints the Liquid Glass background on macOS 26 and later.
-  var glassTint: NSColor { panelTop.withAlphaComponent(0.7) }
+  var glassTint: NSColor? { native ? nil : panelTop.withAlphaComponent(0.7) }
   /// Draws mortar lines over each layout region, so it reads as a wall of bricks.
   var bricks = false
   /// The accent for tile `index` of `count`.
@@ -281,7 +286,30 @@ struct Theme {
       accent: { _, _ in accent })
   }()
 
-  static let all = [tokyoNight, matrix, rainbow, mrRobot]
+  /// Matches macOS: the accent color from System Settings, in light or dark mode.
+  static let system: Theme = {
+    var theme = Theme(
+      name: "system",
+      panelTop: NSColor.windowBackgroundColor.withAlphaComponent(0.85),
+      panelBottom: NSColor.windowBackgroundColor.withAlphaComponent(0.92),
+      sheen: .clear,
+      border: [.separatorColor, .separatorColor],
+      outerGlow: .black, hint: .secondaryLabelColor,
+      screenFill: .quaternaryLabelColor,
+      accent: { _, _ in
+        // Read on every show, so a new accent color applies the next time the panel opens.
+        let color = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? hex(0x0A84FF)
+        return Accent(
+          fill: color, deep: color.blended(withFraction: 0.25, of: .black)!,
+          highlight: color.blended(withFraction: 0.35, of: .white)!, line: color)
+      })
+    theme.native = true
+    theme.borderWidth = 1
+    theme.glowOpacity = 0.3
+    return theme
+  }()
+
+  static let all = [tokyoNight, matrix, rainbow, mrRobot, system]
   static let fallback = tokyoNight
 
   static func named(_ name: String) -> Theme? {
@@ -367,8 +395,13 @@ final class LayoutTileView: NSView {
 
     NSGraphicsContext.saveGraphicsState()
     let glow = NSShadow()
-    glow.shadowColor = accent.fill.withAlphaComponent(isSelected ? 0.95 : 0.6)
-    glow.shadowBlurRadius = isSelected ? 18 : 10
+    if theme.native {
+      glow.shadowColor = accent.fill.withAlphaComponent(isSelected ? 0.7 : 0)
+      glow.shadowBlurRadius = 8
+    } else {
+      glow.shadowColor = accent.fill.withAlphaComponent(isSelected ? 0.95 : 0.6)
+      glow.shadowBlurRadius = isSelected ? 18 : 10
+    }
     glow.shadowOffset = .zero
     glow.set()
     accent.fill.setFill()
@@ -384,8 +417,12 @@ final class LayoutTileView: NSView {
     let label = NSAttributedString(
       string: layout.key,
       attributes: [
-        .font: NSFont.monospacedSystemFont(ofSize: 22, weight: .semibold),
-        .foregroundColor: isSelected ? accent.highlight : accent.line.withAlphaComponent(0.85),
+        .font: theme.native
+          ? NSFont.systemFont(ofSize: 20, weight: .semibold)
+          : NSFont.monospacedSystemFont(ofSize: 22, weight: .semibold),
+        .foregroundColor: theme.native
+          ? (isSelected ? accent.fill : NSColor.secondaryLabelColor)
+          : (isSelected ? accent.highlight : accent.line.withAlphaComponent(0.85)),
       ])
     let labelSize = label.size()
     label.draw(
@@ -427,7 +464,6 @@ final class LayoutTileView: NSView {
 
 final class HUDFrameView: NSView {
   static let cornerRadius: CGFloat = 30
-  static let borderWidth: CGFloat = 3.5
 
   private let theme: Theme
   /// When the card sits on Liquid Glass, the glass is the background: draw only the border.
@@ -472,9 +508,9 @@ final class HUDFrameView: NSView {
       roundedRect: bounds, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
     outline.append(
       NSBezierPath(
-        roundedRect: bounds.insetBy(dx: Self.borderWidth, dy: Self.borderWidth),
-        xRadius: Self.cornerRadius - Self.borderWidth,
-        yRadius: Self.cornerRadius - Self.borderWidth
+        roundedRect: bounds.insetBy(dx: theme.borderWidth, dy: theme.borderWidth),
+        xRadius: Self.cornerRadius - theme.borderWidth,
+        yRadius: Self.cornerRadius - theme.borderWidth
       ).reversed)
     outline.setClip()
     strokeImage.draw(in: bounds)
@@ -531,7 +567,8 @@ final class Overlay {
     panel.hasShadow = false
     panel.ignoresMouseEvents = true
     panel.hidesOnDeactivate = false
-    panel.appearance = NSAppearance(named: .vibrantDark)
+    // nil follows the system's light or dark mode.
+    panel.appearance = theme.native ? nil : NSAppearance(named: .vibrantDark)
 
     let root = NSView(frame: NSRect(origin: .zero, size: panelSize))
     root.wantsLayer = true
@@ -544,7 +581,7 @@ final class Overlay {
         roundedRect: glow.bounds, cornerWidth: HUDFrameView.cornerRadius,
         cornerHeight: HUDFrameView.cornerRadius, transform: nil)
       layer.shadowColor = theme.outerGlow.cgColor
-      layer.shadowOpacity = 0.6
+      layer.shadowOpacity = theme.glowOpacity
       layer.shadowRadius = 40
       layer.shadowOffset = .zero
     }
@@ -556,7 +593,7 @@ final class Overlay {
       glass.style = .regular
       glass.cornerRadius = HUDFrameView.cornerRadius
       glass.tintColor = theme.glassTint
-      glass.appearance = NSAppearance(named: .darkAqua)
+      glass.appearance = theme.native ? nil : NSAppearance(named: .darkAqua)
       root.addSubview(glass)
       onGlass = true
     } else {
@@ -573,11 +610,13 @@ final class Overlay {
     root.addSubview(card)
 
     let hint = NSTextField(labelWithAttributedString: NSAttributedString(
-      string: "SELECT LAYOUT  ·  ESC TO CANCEL",
+      string: theme.native ? "Select a layout  ·  Esc to cancel" : "SELECT LAYOUT  ·  ESC TO CANCEL",
       attributes: [
-        .font: NSFont.monospacedSystemFont(ofSize: 18, weight: .medium),
+        .font: theme.native
+          ? NSFont.systemFont(ofSize: 17, weight: .medium)
+          : NSFont.monospacedSystemFont(ofSize: 18, weight: .medium),
         .foregroundColor: theme.hint,
-        .kern: 3.3,
+        .kern: theme.native ? 0 : 3.3,
       ]))
     hint.alignment = .center
     hint.frame = NSRect(

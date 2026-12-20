@@ -110,6 +110,7 @@ Pick the panel's look in `~/.config/snap/settings.json`. Snap creates the file o
 | `matrix`      | Black with bright phosphor green.                                        |
 | `rainbow`     | Black, with each layout in its own color from red to violet and a rainbow border. |
 | `mr-robot`    | Black, with each layout drawn as a wall of red bricks.                   |
+| `system`      | Matches macOS: your accent color, light or dark mode, and SF Pro text.  |
 
 <table>
   <tr>
