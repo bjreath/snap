@@ -148,9 +148,35 @@ enum WindowMover {
 
     // Setting size before and after position keeps windows that cross displays,
     // or that refuse a size larger than the space left at their old position, in bounds.
-    setSize(target.size, of: window)
-    setPosition(target.origin, of: window)
-    setSize(target.size, of: window)
+    withoutEnhancedUserInterface(for: window) {
+      setSize(target.size, of: window)
+      setPosition(target.origin, of: window)
+      setSize(target.size, of: window)
+    }
+
+    let actual = frame(of: window)
+    if abs(actual.minX - target.minX) > 1 || abs(actual.minY - target.minY) > 1
+      || abs(actual.width - target.width) > 1 || abs(actual.height - target.height) > 1
+    {
+      Log.write("layout \(layout.key) wanted \(target) but the window is at \(actual)")
+    }
+  }
+
+  // Assistive tools turn on AXEnhancedUserInterface. While it's on, apps such as Safari
+  // report success for back-to-back moves and resizes but undo or ignore some of them.
+  private static func withoutEnhancedUserInterface(for window: AXUIElement, _ body: () -> Void) {
+    let attribute = "AXEnhancedUserInterface" as CFString
+    var pid: pid_t = 0
+    guard AXUIElementGetPid(window, &pid) == .success else { return body() }
+    let app = AXUIElementCreateApplication(pid)
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, attribute, &value) == .success,
+      (value as? Bool) == true
+    else { return body() }
+
+    AXUIElementSetAttributeValue(app, attribute, kCFBooleanFalse)
+    defer { AXUIElementSetAttributeValue(app, attribute, kCFBooleanTrue) }
+    body()
   }
 
   private static func frame(of window: AXUIElement) -> CGRect {
